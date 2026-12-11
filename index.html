@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>💃 Nhảy Không Chạm — MokoStar Studio</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { width:100%; height:100%; overflow:hidden; }
+  body {
+    font-family:"Segoe UI", system-ui, -apple-system, Arial, sans-serif; color:#f2f3f5;
+    background:radial-gradient(130% 100% at 50% 0%, #4a3f66 0%, #2c2a44 45%, #191a26 100%);
+  }
+  #stage { position:fixed; inset:0; }
+  #stage canvas { display:block; }
+
+  #title { position:fixed; top:18px; left:22px; z-index:10; pointer-events:none;
+           text-shadow:0 2px 14px rgba(0,0,0,.55); }
+  #title h1 { font-size:clamp(22px, 3.4vw, 38px); font-weight:800; letter-spacing:.4px; }
+  #title h1 .hl { color:#ffc94d; }
+  #title p { margin-top:2px; font-size:clamp(12px, 1.5vw, 16px); font-weight:600; color:#d7dbe6; }
+
+  #buttons { position:fixed; top:18px; right:18px; z-index:10; display:flex; flex-wrap:wrap;
+             gap:10px; justify-content:flex-end; max-width:min(92vw, 560px); }
+  #buttons button {
+    font:inherit; font-size:clamp(15px, 1.9vw, 19px); font-weight:700; color:#f2f3f5;
+    background:rgba(30,30,48,.62); border:1px solid rgba(255,255,255,.28); border-radius:999px;
+    padding:12px 20px; cursor:pointer; backdrop-filter:blur(8px);
+    box-shadow:0 6px 20px rgba(0,0,0,.35); transition:background .15s, opacity .15s;
+  }
+  #buttons button:hover { background:rgba(64,58,102,.78); }
+  #buttons button.off { opacity:.45; }
+
+  #previewWrap { position:fixed; left:18px; bottom:52px; z-index:10;
+                 width:min(300px, 34vw); aspect-ratio:16/9; border-radius:16px; overflow:hidden;
+                 border:2px solid rgba(255,255,255,.35); box-shadow:0 14px 36px rgba(0,0,0,.5);
+                 background:#101018; }
+  #previewWrap.hidden { display:none; }
+  #cam { width:100%; height:100%; object-fit:cover; display:block; transform:scaleX(-1); }
+  #skelCanvas { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+
+  #status { position:fixed; left:50%; bottom:52px; transform:translateX(-50%); z-index:10;
+            max-width:92vw; text-align:center; font-size:clamp(16px, 2.3vw, 23px); font-weight:700;
+            background:rgba(24,24,40,.66); border:1px solid rgba(255,255,255,.25); border-radius:999px;
+            padding:12px 26px; backdrop-filter:blur(8px); box-shadow:0 8px 26px rgba(0,0,0,.4);
+            white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #status.small { font-size:clamp(13px, 1.6vw, 16px); padding:8px 18px; opacity:.92; }
+  #status .dot { color:#5ee07a; }
+  #status button { font:inherit; font-weight:800; color:#1b1c26; background:#ffc94d; border:0;
+                   border-radius:999px; padding:4px 16px; margin-left:12px; cursor:pointer; }
+
+  footer { position:fixed; left:0; right:0; bottom:0; z-index:10; height:38px;
+           display:flex; align-items:center; justify-content:center; padding:0 14px; text-align:center;
+           font-size:clamp(11px, 1.4vw, 14px); font-weight:600; color:#c9cdd6;
+           background:rgba(0,0,0,.32); border-top:1px solid rgba(255,255,255,.1); }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+
+<div id="title">
+  <h1>💃 Nhảy <span class="hl">Không Chạm</span></h1>
+  <p>MokoStar Studio</p>
+</div>
+
+<div id="buttons">
+  <button id="btnCam" type="button">📷 Xem camera</button>
+  <button id="btnSkel" type="button" class="off">🦴 Khung xương</button>
+  <button id="btnMirror" type="button">🪞 Lật gương</button>
+  <button id="btnFull" type="button">⛶ Toàn màn hình</button>
+</div>
+
+<div id="previewWrap">
+  <video id="cam" autoplay muted playsinline></video>
+  <canvas id="skelCanvas" width="640" height="360"></canvas>
+</div>
+
+<div id="status">Đang khởi động…</div>
+<footer>Camera xử lý ngay trên máy của bạn — không gửi đi đâu cả.</footer>
+
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const params = new URLSearchParams(location.search);
+const DEMO = params.has('demo');
+const statusEl = document.getElementById('status');
+const camEl = document.getElementById('cam');
+const previewWrap = document.getElementById('previewWrap');
+const skelCanvas = document.getElementById('skelCanvas');
+const skelCtx = skelCanvas.getContext('2d');
+
+const state = { ready:false, tracking:false, fps:0, frames:0, delegate:'', errors:[], mode: DEMO ? 'demo' : 'camera' };
+window.__nhay = state;
+window.addEventListener('error', e => state.errors.push(String(e.message || e.error)));
+const _ce = console.error.bind(console);
+console.error = (...a) => { const m = a.map(String).join(' '); if (!m.startsWith('INFO:')) state.errors.push(m); _ce(...a); };
+
+let mirror = true;        // mặc định cảm giác gương: giơ tay phải → nhân vật giơ tay cùng phía màn hình
+let showSkel = false;
+let lastSeenAt = 0;       // lần cuối thấy người (ms)
+let camReady = false;
+
+function setStatus(html, small = false) {
+  statusEl.innerHTML = html;
+  statusEl.classList.toggle('small', small);
+}
+
+// ---------- sân khấu ----------
+const stageEl = document.getElementById('stage');
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+stageEl.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 60);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x3a4050, 1.15));
+const sun = new THREE.DirectionalLight(0xffffff, 2.4);
+sun.position.set(2.2, 4.2, 3.0); sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.camera.left = -1.8; sun.shadow.camera.right = 1.8;
+sun.shadow.camera.top = 2.6; sun.shadow.camera.bottom = -0.4;
+scene.add(sun);
+const pink = new THREE.PointLight(0xff7ac2, 14, 14); pink.position.set(-3.2, 2.2, 2.4); scene.add(pink);
+const blue = new THREE.PointLight(0x5ec8ff, 14, 14); blue.position.set(3.2, 2.2, 2.4); scene.add(blue);
+
+const disc = new THREE.Mesh(new THREE.CircleGeometry(1.05, 56),
+  new THREE.MeshStandardMaterial({ color:0x454b58, roughness:0.95 }));
+disc.rotation.x = -Math.PI/2; disc.receiveShadow = true; scene.add(disc);
+const ring = new THREE.Mesh(new THREE.RingGeometry(1.03, 1.075, 72),
+  new THREE.MeshBasicMaterial({ color:0xffc94d, side:THREE.DoubleSide }));
+ring.rotation.x = -Math.PI/2; ring.position.y = 0.002; scene.add(ring);
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const distH = 1.24 / tan;                       // nhân vật cao ~1,65 m chiếm ~66% chiều cao, chừa chỗ cho nút + thanh trạng thái
+  const distW = 1.05 / (tan * camera.aspect);     // tay dang hết cỡ vẫn trong khung
+  camera.position.set(0, 1.12, Math.max(distH, distW));
+  camera.lookAt(0, 0.84, 0);
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+
+// ---------- nhân vật ----------
+setStatus('Đang tải nhân vật…');
+const gltf = await new GLTFLoader().loadAsync('Michelle.glb');
+const model = gltf.scene;
+model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+const charGroup = new THREE.Group();
+charGroup.add(model);
+scene.add(charGroup);
+scene.updateMatrixWorld(true);
+
+const bones = {};
+model.traverse(o => { if (o.isBone) bones[o.name.replace(/^mixamorig:?/, '')] = o; });
+const headY = bones.HeadTop_End.getWorldPosition(new THREE.Vector3()).y;
+const footY = Math.min(bones.LeftFoot.getWorldPosition(new THREE.Vector3()).y,
+                       bones.RightFoot.getWorldPosition(new THREE.Vector3()).y);
+const scale = 1.65 / (headY - footY);
+model.scale.setScalar(scale);
+model.position.y = -footY * scale;
+scene.updateMatrixWorld(true);
+
+// ---------- gắn chuyển động (toán đã chứng minh ở bản mẫu mocap-demo) ----------
+const CHILD = { Hips:'Spine', Spine:'Spine1', Spine1:'Spine2', Spine2:'Neck', Neck:'Head', Head:'HeadTop_End',
+  LeftShoulder:'LeftArm', LeftArm:'LeftForeArm', LeftForeArm:'LeftHand', LeftHand:'LeftHandMiddle1',
+  RightShoulder:'RightArm', RightArm:'RightForeArm', RightForeArm:'RightHand', RightHand:'RightHandMiddle1',
+  LeftUpLeg:'LeftLeg', LeftLeg:'LeftFoot', LeftFoot:'LeftToeBase',
+  RightUpLeg:'RightLeg', RightLeg:'RightFoot', RightFoot:'RightToeBase' };
+const ORDER = ['Hips','Spine','Spine1','Spine2','Neck','Head',
+  'LeftShoulder','LeftArm','LeftForeArm','LeftHand',
+  'RightShoulder','RightArm','RightForeArm','RightHand',
+  'LeftUpLeg','LeftLeg','LeftFoot','RightUpLeg','RightLeg','RightFoot'];
+
+const rest = {}, restLocal = {};
+for (const name of ORDER) {
+  const dir = bones[CHILD[name]].getWorldPosition(new THREE.Vector3())
+    .sub(bones[name].getWorldPosition(new THREE.Vector3())).normalize();
+  rest[name] = { dir, quat: bones[name].getWorldQuaternion(new THREE.Quaternion()) };
+  restLocal[name] = bones[name].quaternion.clone();
+}
+function basisQuat(xAxis, yRaw) {
+  const x = xAxis.clone().normalize();
+  const z = new THREE.Vector3().crossVectors(x, yRaw).normalize();
+  const y = new THREE.Vector3().crossVectors(z, x).normalize();
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+}
+const restBasis = basisQuat(
+  bones.LeftUpLeg.getWorldPosition(new THREE.Vector3()).sub(bones.RightUpLeg.getWorldPosition(new THREE.Vector3())),
+  bones.Neck.getWorldPosition(new THREE.Vector3()).sub(bones.Hips.getWorldPosition(new THREE.Vector3())));
+
+// MediaPipe world (x = phải ảnh, y = xuống, z = xa camera) -> three.js (Y lên, +Z về phía camera)
+const P = p => new THREE.Vector3(p[0], -p[1], -p[2]);
+
+// Lật gương: đổi trái/phải + lật trục x để nhân vật như hình trong gương
+const SWAP = {1:4,4:1,2:5,5:2,3:6,6:3,7:8,8:7,9:10,10:9,11:12,12:11,13:14,14:13,15:16,16:15,
+  17:18,18:17,19:20,20:19,21:22,22:21,23:24,24:23,25:26,26:25,27:28,28:27,29:30,30:29,31:32,32:31};
+function orientWorld(world) {
+  if (!mirror) return world;
+  return world.map((p, i) => { const q = world[SWAP[i] ?? i]; return [-q[0], q[1], q[2]]; });
+}
+
+function targetDirs(w) {
+  const p = i => P(w[i]);
+  const hipC = p(23).add(p(24)).multiplyScalar(0.5);
+  const shC = p(11).add(p(12)).multiplyScalar(0.5);
+  const earC = p(7).add(p(8)).multiplyScalar(0.5);
+  const headTop = earC.clone().add(p(0).sub(earC).multiplyScalar(0.35))
+                        .add(earC.clone().sub(shC).multiplyScalar(1.0));
+  const d = (a, b) => b.clone().sub(a).normalize();
+  return {
+    dirs: {
+      Spine: d(hipC, shC), Spine1: d(hipC, shC), Spine2: d(hipC, shC),
+      Neck: d(shC, earC), Head: d(earC, headTop),
+      LeftShoulder: d(shC, p(11)), LeftArm: d(p(11), p(13)), LeftForeArm: d(p(13), p(15)), LeftHand: d(p(15), p(19)),
+      RightShoulder: d(shC, p(12)), RightArm: d(p(12), p(14)), RightForeArm: d(p(14), p(16)), RightHand: d(p(16), p(20)),
+      LeftUpLeg: d(p(23), p(25)), LeftLeg: d(p(25), p(27)), LeftFoot: d(p(27), p(31)),
+      RightUpLeg: d(p(24), p(26)), RightLeg: d(p(26), p(28)), RightFoot: d(p(28), p(32)),
+    },
+    hipsBasis: basisQuat(p(23).sub(p(24)), shC.clone().sub(hipC)),
+  };
+}
+
+const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
+let rootX = 0, rootY = 0;
+function applyPose(worldRaw, hipImg) {
+  const { dirs, hipsBasis } = targetDirs(orientWorld(worldRaw));
+  for (const name of ORDER) {
+    const bone = bones[name];
+    let desired;
+    if (name === 'Hips') {
+      _q1.copy(hipsBasis).multiply(_q2.copy(restBasis).invert());
+      desired = _q1.clone().multiply(rest.Hips.quat);
+    } else {
+      _q1.setFromUnitVectors(rest[name].dir, dirs[name]);
+      desired = _q1.clone().multiply(rest[name].quat);
+    }
+    bone.parent.updateWorldMatrix(true, false);
+    const parentQ = bone.parent.getWorldQuaternion(new THREE.Quaternion());
+    bone.quaternion.slerp(parentQ.invert().multiply(desired), 0.5);
+  }
+  const hipScreenX = mirror ? 1 - hipImg[0] : hipImg[0];
+  const dx = THREE.MathUtils.clamp((hipScreenX - 0.5) * 1.7, -0.62, 0.62);
+  const dy = THREE.MathUtils.clamp((0.55 - hipImg[1]) * 1.6, -0.25, 0.2);
+  rootX += (dx - rootX) * 0.35;
+  rootY += (dy - rootY) * 0.35;
+  charGroup.position.set(rootX, rootY, 0);
+}
+
+// Chờ người: nhân vật đung đưa nhẹ, màn hình không bao giờ trông như bị hỏng
+const _e = new THREE.Euler(), _qi = new THREE.Quaternion();
+function applyIdle(t) {
+  const sway = Math.sin(t * 1.6), bob = Math.sin(t * 3.2);
+  for (const name of ORDER) {
+    _e.set(0, 0, 0);
+    if (name === 'Spine' || name === 'Spine1') _e.z = sway * 0.05;
+    if (name === 'LeftArm') _e.z = 0.1 + sway * 0.08;
+    if (name === 'RightArm') _e.z = -0.1 + sway * 0.08;
+    if (name === 'Head') _e.z = -sway * 0.05;
+    _qi.setFromEuler(_e);
+    bones[name].quaternion.slerp(_qi.multiply(restLocal[name]), 0.07);
+  }
+  rootX += (0 - rootX) * 0.05;
+  rootY += (Math.abs(bob) * 0.02 - rootY) * 0.1;
+  charGroup.position.set(rootX, rootY, 0);
+}
+
+// ---------- làm mượt One Euro ----------
+class OneEuro {
+  constructor(minCutoff = 1.1, beta = 0.05, dCutoff = 1.0) {
+    this.minCutoff = minCutoff; this.beta = beta; this.dCutoff = dCutoff;
+    this.xPrev = null; this.dxPrev = 0; this.tPrev = null;
+  }
+  alpha(cutoff, dt) { const tau = 1 / (2 * Math.PI * cutoff); return 1 / (1 + tau / dt); }
+  filter(x, t) {
+    if (this.tPrev === null) { this.xPrev = x; this.tPrev = t; return x; }
+    const dt = Math.max((t - this.tPrev) / 1000, 1 / 240);
+    this.tPrev = t;
+    const dx = (x - this.xPrev) / dt;
+    const aD = this.alpha(this.dCutoff, dt);
+    const dxHat = aD * dx + (1 - aD) * this.dxPrev;
+    this.dxPrev = dxHat;
+    const cutoff = this.minCutoff + this.beta * Math.abs(dxHat);
+    const a = this.alpha(cutoff, dt);
+    const xHat = a * x + (1 - a) * this.xPrev;
+    this.xPrev = xHat;
+    return xHat;
+  }
+}
+const filters = Array.from({ length: 33 }, () => [new OneEuro(), new OneEuro(), new OneEuro()]);
+const hipFilters = [new OneEuro(1.4, 0.03), new OneEuro(1.4, 0.03)];
+function smoothPose(world, hip, t) {
+  const w = world.map((p, i) => [filters[i][0].filter(p[0], t), filters[i][1].filter(p[1], t), filters[i][2].filter(p[2], t)]);
+  const h = [hipFilters[0].filter(hip[0], t), hipFilters[1].filter(hip[1], t)];
+  return { w, h };
+}
+
+// ---------- khung xương 2D trên ô camera ----------
+const CONN = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[27,31],[24,26],[26,28],[28,32],[0,7],[0,8]];
+function drawSkeleton(lm) {
+  const W = skelCanvas.width, H = skelCanvas.height;
+  skelCtx.clearRect(0, 0, W, H);
+  if (!lm) return;
+  const pt = i => [(1 - lm[i].x) * W, lm[i].y * H]; // khớp với ảnh gương
+  skelCtx.lineWidth = 4; skelCtx.strokeStyle = 'rgba(255,201,77,.95)'; skelCtx.lineCap = 'round';
+  skelCtx.beginPath();
+  for (const [a, b] of CONN) { const A = pt(a), B = pt(b); skelCtx.moveTo(A[0], A[1]); skelCtx.lineTo(B[0], B[1]); }
+  skelCtx.stroke();
+  skelCtx.fillStyle = '#5ec8ff';
+  for (const i of [0,7,8,11,12,13,14,15,16,23,24,25,26,27,28,31,32]) {
+    const A = pt(i); skelCtx.beginPath(); skelCtx.arc(A[0], A[1], 5, 0, Math.PI * 2); skelCtx.fill();
+  }
+}
+
+// ---------- vòng vẽ ----------
+let fpsEMA = 0, lastDetectAt = 0;
+function noteDetection(now) {
+  if (lastDetectAt) {
+    const inst = 1000 / Math.max(now - lastDetectAt, 1);
+    fpsEMA = fpsEMA ? fpsEMA * 0.85 + inst * 0.15 : inst;
+    state.fps = Math.round(fpsEMA);
+  }
+  lastDetectAt = now;
+  state.frames++;
+}
+let statusTick = 0;
+function refreshStatus(now) {
+  if (now - statusTick < 400) return;
+  statusTick = now;
+  if (DEMO) { setStatus('🎬 Chế độ demo — nhân vật nhảy theo dữ liệu mẫu', true); return; }
+  if (!camReady) return; // trạng thái tải/lỗi tự quản
+  if (state.tracking) setStatus(`Đang bắt chuyển động <span class="dot">●</span> ${state.fps} FPS`, true);
+  else setStatus('Đứng lùi ra cho thấy toàn thân nhé! 🕺');
+}
+function tick(now) {
+  requestAnimationFrame(tick);
+  state.tracking = now - lastSeenAt < 1500;
+  if (!state.tracking) applyIdle(now / 1000);
+  refreshStatus(now);
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(tick);
+
+// ---------- nút bấm ----------
+const btnCam = document.getElementById('btnCam');
+const btnSkel = document.getElementById('btnSkel');
+const btnMirror = document.getElementById('btnMirror');
+const btnFull = document.getElementById('btnFull');
+btnCam.onclick = () => {
+  const hidden = previewWrap.classList.toggle('hidden');
+  btnCam.classList.toggle('off', hidden);
+};
+btnSkel.onclick = () => {
+  showSkel = !showSkel;
+  btnSkel.classList.toggle('off', !showSkel);
+  if (showSkel && previewWrap.classList.contains('hidden')) btnCam.onclick();
+  if (!showSkel) skelCtx.clearRect(0, 0, skelCanvas.width, skelCanvas.height);
+};
+btnMirror.onclick = () => {
+  mirror = !mirror;
+  btnMirror.classList.toggle('off', !mirror);
+};
+btnFull.onclick = () => {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else document.documentElement.requestFullscreen().catch(() => {});
+};
+
+// ---------- nguồn chuyển động: demo hoặc camera thật ----------
+async function startDemo() {
+  const pose = await (await fetch('pose.json')).json();
+  const frames = pose.frames, fps = pose.fps || 30;
+  const t0 = performance.now();
+  state.ready = true;
+  setStatus('🎬 Chế độ demo — nhân vật nhảy theo dữ liệu mẫu', true);
+  (function loop() {
+    requestAnimationFrame(loop);
+    const now = performance.now();
+    const f = frames[Math.floor(((now - t0) / 1000 * fps) % frames.length)];
+    const { w, h } = smoothPose(f.world, f.hipImage, now);
+    applyPose(w, h);
+    lastSeenAt = now;
+    noteDetection(now);
+  })();
+}
+
+async function startCamera() {
+  setStatus('Đang tải mô hình bắt chuyển động…');
+  let landmarker;
+  try {
+    const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+    const fileset = await vision.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+    const modelPath = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task';
+    const opts = {
+      baseOptions: { modelAssetPath: modelPath, delegate: 'GPU' },
+      runningMode: 'VIDEO', numPoses: 1,
+      minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+    };
+    try {
+      if (params.get('delegate') === 'cpu') throw new Error('force-cpu');
+      landmarker = await vision.PoseLandmarker.createFromOptions(fileset, opts);
+      state.delegate = 'GPU';
+    } catch (e) {
+      landmarker = await vision.PoseLandmarker.createFromOptions(fileset,
+        { ...opts, baseOptions: { modelAssetPath: modelPath, delegate: 'CPU' } });
+      state.delegate = 'CPU';
+    }
+  } catch (e) {
+    setStatus('Chưa tải được mô hình bắt chuyển động — kiểm tra mạng rồi tải lại trang nhé 🙏');
+    return;
+  }
+
+  setStatus('Cho phép camera để bắt đầu nhé 📷');
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }, audio: false });
+  } catch (e) {
+    setStatus('Chưa mở được camera — cho phép camera rồi bấm thử lại nhé 🙏<button id="btnRetry" type="button">Thử lại</button>');
+    document.getElementById('btnRetry').onclick = () => location.reload();
+    return;
+  }
+  camEl.srcObject = stream;
+  camEl.addEventListener('loadedmetadata', () => {
+    if (camEl.videoWidth && camEl.videoHeight)
+      previewWrap.style.aspectRatio = `${camEl.videoWidth}/${camEl.videoHeight}`;
+  }, { once: true });
+  await camEl.play().catch(() => {});
+  camReady = true;
+  state.ready = true;
+  setStatus('Đứng lùi ra cho thấy toàn thân nhé! 🕺');
+
+  let lastVideoTime = -1;
+  (function loop() {
+    requestAnimationFrame(loop);
+    if (camEl.readyState < 2 || camEl.currentTime === lastVideoTime) return;
+    lastVideoTime = camEl.currentTime;
+    const now = performance.now();
+    let res = null;
+    try { res = landmarker.detectForVideo(camEl, now); } catch (e) { return; }
+    noteDetection(now);
+    const lm = res && res.landmarks && res.landmarks[0];
+    const wlm = res && res.worldLandmarks && res.worldLandmarks[0];
+    const visible = lm && [11, 12, 23, 24].every(i => (lm[i].visibility ?? 1) > 0.5);
+    if (lm && wlm && visible) {
+      const world = wlm.map(p => [p.x, p.y, p.z]);
+      const hip = [(lm[23].x + lm[24].x) / 2, (lm[23].y + lm[24].y) / 2];
+      const { w, h } = smoothPose(world, hip, now);
+      applyPose(w, h);
+      lastSeenAt = now;
+      if (showSkel) drawSkeleton(lm);
+    } else if (showSkel) {
+      drawSkeleton(null);
+    }
+  })();
+}
+
+if (DEMO) startDemo().catch(e => setStatus('Chưa tải được dữ liệu demo 🙏'));
+else startCamera();
+</script>
+</body>
+</html>
