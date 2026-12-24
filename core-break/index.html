@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CORE BREAK — Phá Lõi Vòng Gạch | 10 màn · Tự chơi · Tay Ảo</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:linear-gradient(160deg,#e0f2fe,#ccfbf1 55%,#fef9c3);color:#0f2a3d;min-height:100vh}
+header{padding:14px 18px 6px;text-align:center}h1{margin:0;font-size:clamp(26px,4vw,44px);letter-spacing:2px;color:#0369a1}h1 b{color:#0d9488}
+.sub{opacity:.85;margin:4px 0 10px}
+.wrap{display:flex;gap:16px;justify-content:center;align-items:flex-start;flex-wrap:wrap;padding:0 14px 22px}
+.stage{position:relative;width:min(92vw,720px);aspect-ratio:1;background:radial-gradient(circle at 50% 45%,#123a5c,#07182b 72%);border-radius:24px;box-shadow:0 18px 50px #0369a155;overflow:hidden}
+canvas#game{width:100%;height:100%;display:block;touch-action:none;cursor:none}
+.panel{width:min(92vw,330px);background:#ffffffd9;border:2px solid #7dd3fc;border-radius:20px;padding:16px;box-shadow:0 10px 30px #0369a133}
+button{background:#0284c7;color:#fff;border:0;border-radius:12px;padding:11px 14px;font-weight:700;cursor:pointer;margin:4px 2px;font-size:15px}
+button:hover{background:#0369a1}button.alt{background:#0d9488}button.warn{background:#f59e0b;color:#422006}button.on{background:#dc2626}
+.stat{display:flex;justify-content:space-between;background:#f0f9ff;border-radius:10px;padding:8px 12px;margin:6px 0;font-weight:600}
+.levels{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:8px 0}.levels button{padding:9px 0;background:#e0f2fe;color:#075985}.levels button.cur{background:#0d9488;color:#fff}.levels button.done{background:#bbf7d0}
+#msg{min-height:48px;background:#fffbeb;border:1px solid #fcd34d;border-radius:12px;padding:10px;margin-top:10px;line-height:1.45}
+video#cam{width:100%;border-radius:14px;display:none;transform:scaleX(-1);background:#000}
+small{line-height:1.5;display:block;opacity:.9}
+</style></head><body>
+<header><h1>CORE <b>BREAK</b></h1><div class="sub">Phá vòng gạch · chạm tới lõi · 10 màn · AI tự chơi · điều khiển bằng Bàn Tay Ảo</div></header>
+<div class="wrap">
+<div class="stage"><canvas id="game" width="720" height="720"></canvas></div>
+<div class="panel">
+<div class="stat"><span>🎯 Màn</span><span id="stLevel">1 / 10</span></div>
+<div class="stat"><span>⭐ Điểm</span><span id="stScore">0</span></div>
+<div class="stat"><span>❤️ Mạng</span><span id="stLives">3</span></div>
+<div class="stat"><span>🧱 Gạch còn</span><span id="stBricks">0</span></div>
+<div class="stat"><span>💎 Lõi</span><span id="stCore">—</span></div>
+<div>
+<button id="btnStart">▶ Bắt đầu / Phóng bóng</button>
+<button id="btnPause" class="alt">⏸ Tạm dừng</button><br>
+<button id="btnAI" class="warn">🤖 AI tự chơi: TẮT</button>
+<button id="btnHand" class="alt">✋ Bật Tay Ảo</button>
+</div>
+<video id="cam" autoplay playsinline muted></video>
+<div class="levels" id="levels"></div>
+<div id="msg">Di chuột quanh vòng tròn để xoay vợt cung. Đỡ bóng nảy vào phá gạch, phá hết vòng gạch rồi đánh trúng <b>LÕI</b> ở giữa để qua màn!</div>
+<small><b>Điều khiển:</b> Chuột / chạm vuốt quanh tâm · Phím ← → hoặc A/D xoay vợt · Space phóng bóng · <b>Tay Ảo:</b> giơ tay trước camera, di ngón trỏ quanh tâm — vợt xoay theo hướng tay, chụm ngón cái–trỏ để phóng bóng.<br><b>AI tự chơi:</b> bật lên là máy tự đỡ bóng phá gạch, Thầy chỉ việc xem.</small>
+</div></div>
+<script>
+const cv=document.getElementById('game'),ctx=cv.getContext('2d');
+const CX=360,CY=360,R_OUT=322,R_PAD=300;
+const LEVELS=[
+ {name:'Khởi động',rings:[14],hp:1,speed:3.4,rot:0,core:1},
+ {name:'Vòng đôi',rings:[16,12],hp:1,speed:3.7,rot:0,core:1},
+ {name:'Xoay nhẹ',rings:[18,14],hp:1,speed:3.9,rot:.0016,core:2},
+ {name:'Gạch cứng',rings:[18,14,10],hp:2,speed:4.1,rot:0,core:2},
+ {name:'Vòng xoáy',rings:[20,16,12],hp:1,speed:4.4,rot:-.0022,core:2},
+ {name:'Pháo đài',rings:[20,16,12],hp:2,speed:4.6,rot:.0018,core:3},
+ {name:'Tốc độ',rings:[22,18,14,10],hp:1,speed:5.0,rot:0,core:3},
+ {name:'Xoay ngược',rings:[22,18,14,10],hp:2,speed:5.2,rot:-.0028,core:3},
+ {name:'Vòng thép',rings:[24,20,16,12],hp:2,speed:5.5,rot:.0024,core:4},
+ {name:'LÕI CUỐI',rings:[26,22,18,14,10],hp:3,speed:5.8,rot:-.0032,core:5},
+];
+const COLORS=['#22d3ee','#34d399','#facc15','#fb923c','#f472b6','#a78bfa'];
+let level=0,score=0,lives=3,state='ready',ai=false,paused=false,shake=0,flash=0;
+let bricks=[],coreHP=1,coreMax=1,ringRot=0,particles=[],trail=[];
+let paddle={a:-Math.PI/2,span:.62},keys={};
+let ball={x:CX,y:CY+170,vx:0,vy:0,r:9,stuck:true};
+const $=id=>document.getElementById(id);
+function norm(a){while(a>Math.PI)a-=2*Math.PI;while(a<-Math.PI)a+=2*Math.PI;return a}
+function buildLevel(n){
+ level=n;const L=LEVELS[n];bricks=[];ringRot=0;
+ L.rings.forEach((count,ri)=>{
+   const rad=228-ri*42;
+   for(let i=0;i<count;i++){
+     if(n>=2 && (i+ri*3)%9===4) continue; // khe hở cho bóng luồn vào
+     bricks.push({ring:ri,rad,a0:i/count*2*Math.PI,a1:(i+0.86)/count*2*Math.PI,hp:L.hp,max:L.hp,color:COLORS[(ri+i)%COLORS.length]});
+   }
+ });
+ coreHP=coreMax=L.core;resetBall();state='ready';updateHUD();
+ $('msg').innerHTML=`<b>Màn ${n+1}: ${L.name}</b> — ${bricks.length} viên gạch, lõi ${L.core} máu. Bấm Bắt đầu hoặc Space để phóng bóng!`;
+ document.querySelectorAll('.levels button').forEach((b,i)=>b.className=i===n?'cur':'');
+}
+function resetBall(){ball.stuck=true;ball.vx=ball.vy=0;placeStuck()}
+function placeStuck(){ball.x=CX+Math.cos(paddle.a)*(R_PAD-26);ball.y=CY+Math.sin(paddle.a)*(R_PAD-26)}
+function launch(){
+ if(state==='won'||state==='lost'){score=0;lives=3;buildLevel(state==='won'?0:level)}
+ if(ball.stuck){const L=LEVELS[level];const a=paddle.a+Math.PI+(Math.random()-.5)*.5;
+   ball.vx=Math.cos(a)*L.speed;ball.vy=Math.sin(a)*L.speed;ball.stuck=false;state='play';
+   $('msg').textContent=ai?'🤖 AI đang tự chơi — xem máy phá vòng gạch!':'Phá hết gạch rồi đánh trúng LÕI ở giữa nhé!';}
+}
+function burst(x,y,color,n=14){if(particles.length>260)return;for(let i=0;i<n;i++){const a=Math.random()*6.28,s=1+Math.random()*3.4;particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:34,color})}}
+function updateHUD(){$('stLevel').textContent=(level+1)+' / 10';$('stScore').textContent=score;$('stLives').textContent='❤️'.repeat(Math.max(0,lives))||'0';$('stBricks').textContent=bricks.length;$('stCore').textContent=bricks.length?'🔒 còn gạch':'💎 '+coreHP+'/'+coreMax}
+function aiControl(){
+ // Dự đoán điểm bóng chạm vòng vợt, xoay vợt tới đó (có sai số nhỏ cho giống người)
+ if(ball.stuck){launch();return}
+ let {x,y,vx,vy}=ball;
+ for(let t=0;t<240;t++){x+=vx;y+=vy;const d=Math.hypot(x-CX,y-CY);
+   if(d>R_PAD-14 && (x-CX)*vx+(y-CY)*vy>0){var target=Math.atan2(y-CY,x-CX);break}}
+ if(target===undefined)target=Math.atan2(ball.y-CY,ball.x-CX);
+ // Ngắm: chọn 1 viên gạch còn lại (đổi mục tiêu mỗi 2,5 giây) hoặc LÕI, lái góc nảy vào đó
+ let tx=CX,ty=CY;
+ if(bricks.length){const b=bricks[Math.floor(performance.now()/2500)%bricks.length];
+   const mid=(b.a0+b.a1)/2+ringRot*(b.ring%2?-1:1);
+   tx=CX+Math.cos(mid)*b.rad;ty=CY+Math.sin(mid)*b.rad}
+ const px=CX+Math.cos(target)*R_PAD,py=CY+Math.sin(target)*R_PAD;
+ const desired=Math.atan2(ty-py,tx-px);
+ let offset=norm(desired-(target+Math.PI))/0.85;
+ offset=Math.max(-0.14,Math.min(0.14,offset));
+ const want=target-offset+Math.sin(performance.now()/480)*0.025;
+ paddle.a+=norm(want-paddle.a)*0.3;
+}
+function step(){
+ if(paused)return;
+ if(keys.ArrowLeft||keys.a)paddle.a-=0.045;
+ if(keys.ArrowRight||keys.d)paddle.a+=0.045;
+ if(ai&&(state==='play'||state==='ready'))aiControl();
+ ringRot+=LEVELS[level].rot;
+ if(ball.stuck){placeStuck();return}
+ if(state!=='play')return;
+ const sub=3;
+ for(let s=0;s<sub;s++){
+  ball.x+=ball.vx/sub;ball.y+=ball.vy/sub;
+  const dx=ball.x-CX,dy=ball.y-CY,d=Math.hypot(dx,dy),ang=Math.atan2(dy,dx);
+  // Lõi
+  if(d<44+ball.r){
+    if(bricks.length===0){coreHP--;score+=500;burst(CX,CY,'#fde68a',36);flash=10;shake=8;
+      const n=Math.hypot(ball.vx,ball.vy)||1;ball.vx=dx/d*n;ball.vy=dy/d*n;
+      if(coreHP<=0){winLevel();return}
+      $('msg').textContent='💥 Trúng LÕI! Còn '+coreHP+' máu nữa!';updateHUD();
+    }else{ // lõi có khiên khi còn gạch: nảy ra
+      const n=Math.hypot(ball.vx,ball.vy)||1,dot=(ball.vx*dx+ball.vy*dy)/d;
+      if(dot<0){ball.vx-=2*dot*dx/d;ball.vy-=2*dot*dy/d;burst(ball.x,ball.y,'#93c5fd',6)}
+    }
+  }
+  // Gạch vòng
+  for(let i=bricks.length-1;i>=0;i--){const b=bricks[i];
+    if(Math.abs(d-b.rad)<17+ball.r){
+      let rel=norm(ang-ringRot*(b.ring%2? -1:1));
+      let a0=norm(b.a0),a1=norm(b.a1);
+      let inside=a0<=a1?(rel>=a0&&rel<=a1):(rel>=a0||rel<=a1);
+      if(inside){
+        b.hp--;burst(ball.x,ball.y,b.color,b.hp<=0?20:8);
+        const dot=(ball.vx*dx+ball.vy*dy)/d;
+        ball.vx-=2*dot*dx/d;ball.vy-=2*dot*dy/d;
+        // đẩy bóng ra khỏi gạch
+        ball.x=CX+dx/d*(b.rad+(d>b.rad?26:-26));ball.y=CY+dy/d*(b.rad+(d>b.rad?26:-26));
+        if(b.hp<=0){bricks.splice(i,1);score+=100;if(!bricks.length)$('msg').innerHTML='🔓 <b>Hết gạch! Đánh trúng LÕI ở giữa!</b>'}
+        else score+=25;
+        updateHUD();break;
+      }
+    }
+  }
+  // Vợt / biên ngoài
+  if(d>R_PAD-ball.r && (dx*ball.vx+dy*ball.vy)>0){
+    const diff=Math.abs(norm(ang-paddle.a));
+    if(diff<paddle.span/2){
+      const sp=Math.min(LEVELS[level].speed*1.55,Math.hypot(ball.vx,ball.vy)*1.015);
+      const out=ang+Math.PI+norm(ang-paddle.a)*0.85; // lái bóng theo vị trí chạm vợt
+      ball.vx=Math.cos(out)*sp;ball.vy=Math.sin(out)*sp;
+      ball.x=CX+Math.cos(ang)*(R_PAD-ball.r-2);ball.y=CY+Math.sin(ang)*(R_PAD-ball.r-2);
+      burst(ball.x,ball.y,'#67e8f9',7);score+=5;updateHUD();
+    }else if(d>R_OUT){
+      lives--;shake=12;burst(ball.x,ball.y,'#f87171',26);updateHUD();
+      if(lives<=0){state='lost';$('msg').innerHTML='💀 <b>Hết mạng!</b> Bấm Bắt đầu để chơi lại màn này.'}
+      else{$('msg').textContent='😱 Bóng lọt ra ngoài! Còn '+lives+' mạng. Phóng lại nhé!';resetBall();state='ready'}
+      return;
+    }
+  }
+ }
+ trail.push({x:ball.x,y:ball.y});if(trail.length>16)trail.shift();
+}
+function winLevel(){
+ score+=1000;lives=Math.min(5,lives+1);burst(CX,CY,'#fde68a',70);updateHUD();
+ if(level>=9){state='won';$('msg').innerHTML=`🏆 <b>PHÁ ĐẢO 10 MÀN!</b> Tổng điểm ${score}. Bấm Bắt đầu chơi lại từ đầu!`}
+ else{$('msg').innerHTML=`🎉 <b>Qua màn ${level+1}!</b> Điểm ${score}. Sang màn ${level+2}…`;
+   const nx=level+1;state='ready';setTimeout(()=>{if(state==='ready')buildLevel(nx)},1400)}
+}
+function draw(){
+ ctx.save();ctx.clearRect(0,0,720,720);
+ if(shake>0){ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);shake*=.86;if(shake<.4)shake=0}
+ // lưới vòng
+ ctx.strokeStyle='#ffffff14';[90,140,190,240,290,R_OUT].forEach(r=>{ctx.beginPath();ctx.arc(CX,CY,r,0,6.29);ctx.stroke()});
+ ctx.strokeStyle='#f87171';ctx.lineWidth=3;ctx.setLineDash([8,10]);ctx.beginPath();ctx.arc(CX,CY,R_OUT,0,6.29);ctx.stroke();ctx.setLineDash([]);
+ // gạch
+ bricks.forEach(b=>{const rot=ringRot*(b.ring%2?-1:1);
+   ctx.beginPath();ctx.arc(CX,CY,b.rad,b.a0+rot,b.a1+rot);
+   ctx.strokeStyle=b.color;ctx.globalAlpha=.35+.65*(b.hp/b.max);ctx.lineWidth=30;ctx.lineCap='butt';ctx.stroke();ctx.globalAlpha=1;
+   ctx.beginPath();ctx.arc(CX,CY,b.rad-15,b.a0+rot,b.a1+rot);ctx.strokeStyle='#ffffff88';ctx.lineWidth=2;ctx.stroke();});
+ // lõi
+ const pulse=1+Math.sin(performance.now()/240)*.07;
+ const g=ctx.createRadialGradient(CX,CY,4,CX,CY,46*pulse);
+ g.addColorStop(0,'#fff7ed');g.addColorStop(.45,bricks.length?'#38bdf8':'#f59e0b');g.addColorStop(1,bricks.length?'#1d4ed8':'#dc2626');
+ ctx.fillStyle=g;ctx.beginPath();ctx.arc(CX,CY,44*pulse,0,6.29);ctx.fill();
+ ctx.fillStyle='#fff';ctx.font='bold 19px system-ui';ctx.textAlign='center';ctx.fillText(bricks.length?'CORE':'💎',CX,CY+2);
+ ctx.font='bold 14px system-ui';ctx.fillText(bricks.length?'🔒':coreHP+' ❤️',CX,CY+23);
+ if(flash>0){ctx.fillStyle=`rgba(253,224,71,${flash/28})`;ctx.fillRect(0,0,720,720);flash--}
+ // vợt cung
+ ctx.beginPath();ctx.arc(CX,CY,R_PAD,paddle.a-paddle.span/2,paddle.a+paddle.span/2);
+ ctx.strokeStyle='#22d3ee';ctx.lineWidth=17;ctx.lineCap='round';ctx.shadowColor='#22d3ee';ctx.shadowBlur=18;ctx.stroke();ctx.shadowBlur=0;
+ ctx.beginPath();ctx.arc(CX,CY,R_PAD,paddle.a-paddle.span/2,paddle.a+paddle.span/2);
+ ctx.strokeStyle='#ecfeff';ctx.lineWidth=5;ctx.stroke();
+ // bóng + vệt
+ trail.forEach((p,i)=>{ctx.fillStyle=`rgba(103,232,249,${i/trail.length*.35})`;ctx.beginPath();ctx.arc(p.x,p.y,ball.r*i/trail.length,0,6.29);ctx.fill()});
+ const bg=ctx.createRadialGradient(ball.x-3,ball.y-3,1,ball.x,ball.y,ball.r+3);
+ bg.addColorStop(0,'#fff');bg.addColorStop(1,'#f59e0b');ctx.fillStyle=bg;
+ ctx.beginPath();ctx.arc(ball.x,ball.y,ball.r,0,6.29);ctx.fill();
+ particles=particles.filter(p=>p.life>0);
+ particles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=.05;p.life--;ctx.globalAlpha=p.life/34;ctx.fillStyle=p.color;ctx.fillRect(p.x-3,p.y-3,6,6);ctx.globalAlpha=1});
+ ctx.fillStyle='#e0f2fe';ctx.font='bold 22px system-ui';ctx.textAlign='left';
+ ctx.fillText('MÀN '+(level+1)+' · '+LEVELS[level].name,22,38);
+ ctx.textAlign='right';ctx.fillText(score+' ⭐',698,38);
+ if(ai){ctx.fillStyle='#fde68a';ctx.textAlign='center';ctx.font='bold 19px system-ui';ctx.fillText('🤖 AI TỰ CHƠI',CX,692)}
+ if(state==='won'||state==='lost'){ctx.fillStyle='#000a';ctx.fillRect(0,290,720,140);ctx.fillStyle='#fff';ctx.font='bold 44px system-ui';ctx.textAlign='center';
+   ctx.fillText(state==='won'?'🏆 PHÁ ĐẢO!':'💀 HẾT MẠNG',CX,352);ctx.font='22px system-ui';ctx.fillText('Điểm: '+score+' — bấm Bắt đầu chơi lại',CX,392)}
+ ctx.restore();
+}
+function loop(){step();draw();requestAnimationFrame(loop)}
+// Điều khiển chuột/chạm
+function pointAngle(e){const r=cv.getBoundingClientRect();const x=(e.clientX-r.left)/r.width*720,y=(e.clientY-r.top)/r.height*720;
+ if(Math.hypot(x-CX,y-CY)>40)paddle.a=Math.atan2(y-CY,x-CX)}
+cv.addEventListener('pointermove',pointAngle);
+cv.addEventListener('pointerdown',e=>{pointAngle(e);launch()});
+addEventListener('keydown',e=>{keys[e.key]=true;if(e.key===' '){e.preventDefault();launch()}});
+addEventListener('keyup',e=>keys[e.key]=false);
+$('btnStart').onclick=launch;
+$('btnPause').onclick=e=>{paused=!paused;e.target.textContent=paused?'▶ Tiếp tục':'⏸ Tạm dừng'};
+$('btnAI').onclick=e=>{ai=!ai;e.target.textContent='🤖 AI tự chơi: '+(ai?'BẬT':'TẮT');e.target.classList.toggle('on',ai);
+ $('msg').textContent=ai?'🤖 AI tự đỡ bóng phá gạch — Thầy ngồi xem thôi!':'Đã tắt AI, Thầy tự điều khiển vợt nhé!';if(ai)launch()};
+// Nút chọn màn
+LEVELS.forEach((L,i)=>{const b=document.createElement('button');b.textContent=i+1;b.title=L.name;
+ b.onclick=()=>{score=0;lives=3;buildLevel(i)};$('levels').appendChild(b)});
+// ===== Bàn Tay Ảo (MediaPipe Hands) =====
+let handOn=false;
+$('btnHand').onclick=async()=>{
+ if(handOn)return;
+ $('msg').textContent='✋ Đang mở camera + tải MediaPipe… cho phép camera nhé Thầy!';
+ try{
+  const load=s=>new Promise((res,rej)=>{const t=document.createElement('script');t.src=s;t.onload=res;t.onerror=rej;document.head.appendChild(t)});
+  await load('https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js');
+  await load('https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js');
+  const video=$('cam');video.style.display='block';
+  const hands=new Hands({locateFile:f=>'https://cdn.jsdelivr.net/npm/@mediapipe/hands/'+f});
+  hands.setOptions({maxNumHands:1,modelComplexity:0,minDetectionConfidence:.6,minTrackingConfidence:.6});
+  let pinchCool=0;
+  hands.onResults(res=>{
+    const lm=res.multiHandLandmarks&&res.multiHandLandmarks[0];
+    if(!lm)return;
+    const tip=lm[8],thumb=lm[4];
+    // gương: x lật; hướng từ tâm màn hình tới ngón trỏ = hướng vợt
+    const x=1-tip.x,y=tip.y;
+    if(Math.hypot(x-.5,y-.5)>.09)paddle.a=Math.atan2(y-.5,x-.5);
+    const pinch=Math.hypot(tip.x-thumb.x,tip.y-thumb.y);
+    if(pinch<.045&&performance.now()>pinchCool){pinchCool=performance.now()+900;launch()}
+  });
+  const cam=new Camera(video,{onFrame:async()=>{await hands.send({image:video})},width:320,height:240});
+  await cam.start();handOn=true;$('btnHand').textContent='✋ Tay Ảo: ĐANG BẬT';
+  $('msg').innerHTML='✋ <b>Tay Ảo sẵn sàng!</b> Di ngón trỏ quanh tâm để xoay vợt, <b>chụm ngón</b> để phóng bóng.';
+ }catch(err){$('msg').textContent='⚠️ Không mở được camera/MediaPipe ('+err.message+'). Vẫn chơi bằng chuột/phím/AI bình thường nhé!'}
+};
+buildLevel(0);loop();
+// ===== Bot kiểm thử: ?bot=1 chạy AI tăng tốc qua các màn =====
+if(new URLSearchParams(location.search).has('bot')){
+ ai=true;$('btnAI').textContent='🤖 AI tự chơi: BẬT';const t0=performance.now();let frames=0;const log=[];
+ const iv=setInterval(()=>{for(let i=0;i<40;i++){step();frames++}
+   if(frames%4000<40)log.push({level:level+1,bricks:bricks.length,core:coreHP,lives,score,state});
+   if(state==='won'||performance.now()-t0>90000){clearInterval(iv);
+     window.__botResult={won:state==='won',level:level+1,score,lives,frames,ms:Math.round(performance.now()-t0),log};
+     document.title='BOT:'+JSON.stringify(window.__botResult);console.log('BOT_RESULT',window.__botResult)}
+ },30);
+}
+window.__game={get level(){return level+1},get bricks(){return bricks.length},get state(){return state},get score(){return score},buildLevel,launch,setAI:v=>ai=v};
+</script></body></html>
