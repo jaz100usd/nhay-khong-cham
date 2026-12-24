@@ -16,10 +16,13 @@ button:hover{background:#0369a1}button.alt{background:#0d9488}button.warn{backgr
 #msg{min-height:48px;background:#fffbeb;border:1px solid #fcd34d;border-radius:12px;padding:10px;margin-top:10px;line-height:1.45}
 video#cam{width:100%;border-radius:14px;display:none;transform:scaleX(-1);background:#000}
 small{line-height:1.5;display:block;opacity:.9}
+#btnMusicBig{position:absolute;left:50%;top:18px;transform:translateX(-50%);z-index:5;background:linear-gradient(90deg,#f59e0b,#ec4899);color:#fff;font-size:clamp(17px,3vw,24px);padding:14px 24px;border-radius:999px;box-shadow:0 8px 28px #ec489988;animation:pulseMusic 1s infinite alternate;white-space:nowrap}
+@keyframes pulseMusic{from{box-shadow:0 8px 22px #ec489966}to{box-shadow:0 8px 38px #ec4899cc}}
+#audioStatus{font-weight:800;color:#b45309}
 </style></head><body>
 <header><h1>CORE <b>BREAK</b></h1><div class="sub">Phá vòng gạch · chạm tới lõi · 10 màn · AI tự chơi · điều khiển bằng Bàn Tay Ảo</div></header>
 <div class="wrap">
-<div class="stage"><canvas id="game" width="720" height="720"></canvas></div>
+<div class="stage"><button id="btnMusicBig">🔊 BẤM ĐỂ BẬT NHẠC</button><canvas id="game" width="720" height="720"></canvas></div>
 <div class="panel">
 <div class="stat"><span>🎯 Màn</span><span id="stLevel">1 / 10</span></div>
 <div class="stat"><span>⭐ Điểm</span><span id="stScore">0</span></div>
@@ -32,7 +35,7 @@ small{line-height:1.5;display:block;opacity:.9}
 <button id="btnPause" class="alt">⏸ Tạm dừng</button><br>
 <button id="btnAI" class="warn">🤖 AI tự chơi: TẮT</button>
 <button id="btnHand" class="alt">✋ Bật Tay Ảo</button><br>
-<button id="btnSound" class="warn">🔊 Âm thanh: BẬT</button>
+<button id="btnSound" class="warn">🔊 BẬT NHẠC + ÂM THANH</button><div id="audioStatus">🔇 Nhạc chưa bật — bấm nút hồng trên sân chơi</div>
 <span id="fxInfo" style="font-weight:700"></span>
 </div>
 <video id="cam" autoplay playsinline muted></video>
@@ -62,59 +65,101 @@ let paddle={a:-Math.PI/2,span:.62},keys={};
 let ball={x:CX,y:CY+170,vx:0,vy:0,r:9,stuck:true};
 const $=id=>document.getElementById(id);
 // ===== Âm thanh WebAudio (tổng hợp, không cần file) + hiệu ứng =====
-let AC=null,master=null,soundOn=true,musicTimer=null,noteI=0;
+let AC=null,master=null,musicGain=null,sfxGain=null,soundOn=false,musicTimer=null,stepI=0,nextNoteTime=0;
 let combo=0,comboUntil=0,popups=[],rings=[],powerups=[],fireworks=[];
 let wideUntil=0,slowUntil=0,shield=false;
-function audioInit(){
- if(AC){if(AC.state==='suspended')AC.resume();return}
- try{AC=new (window.AudioContext||window.webkitAudioContext)();
-  master=AC.createGain();master.gain.value=soundOn?0.9:0;
-  const comp=AC.createDynamicsCompressor();master.connect(comp);comp.connect(AC.destination);
+async function audioInit(){
+ try{
+  if(!AC){
+   AC=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+   master=AC.createGain();master.gain.value=1;
+   const comp=AC.createDynamicsCompressor();comp.threshold.value=-14;comp.ratio.value=5;
+   master.connect(comp);comp.connect(AC.destination);
+   musicGain=AC.createGain();musicGain.gain.value=.62;musicGain.connect(master);
+   sfxGain=AC.createGain();sfxGain.gain.value=.95;sfxGain.connect(master);
+  }
+  if(AC.state!=='running')await AC.resume();
+  soundOn=true;
+  if(master)master.gain.setTargetAtTime(1,AC.currentTime,.02);
   startMusic();
- }catch(e){}
+  updateAudioUI();
+  return AC.state==='running';
+ }catch(e){const el=$('audioStatus');if(el)el.textContent='⚠️ Trình duyệt chặn âm thanh: '+e.message;return false}
 }
-function tone(f,dur=.12,type='sine',vol=.25,slideTo=null,delay=0){
- if(!AC||!soundOn)return;const t=AC.currentTime+delay;
+function updateAudioUI(){
+ const big=$('btnMusicBig'),btn=$('btnSound'),st=$('audioStatus');
+ const playing=soundOn&&AC&&AC.state==='running';
+ if(big)big.style.display=playing?'none':'block';
+ if(btn)btn.textContent=playing?'🎵 NHẠC ĐANG PHÁT — bấm để tắt':'🔊 BẬT NHẠC + ÂM THANH';
+ if(st)st.textContent=playing?'🎵 Nhạc nền AI đang phát · AudioContext: running':'🔇 Nhạc chưa bật — bấm nút hồng trên sân chơi';
+}
+function toneAt(f,t,dur=.12,type='sine',vol=.25,slideTo=null,bus=null){
+ if(!AC)return;
  const o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.setValueAtTime(f,t);
  if(slideTo)o.frequency.exponentialRampToValueAtTime(Math.max(30,slideTo),t+dur);
- g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);
- o.connect(g);g.connect(master);o.start(t);o.stop(t+dur+.02);
+ g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+.012);
+ g.gain.exponentialRampToValueAtTime(.001,t+dur);
+ o.connect(g);g.connect(bus||sfxGain||master);o.start(t);o.stop(t+dur+.03);
 }
-function noise(dur=.18,vol=.3,freq=1200,delay=0){
- if(!AC||!soundOn)return;const t=AC.currentTime+delay;
- const len=AC.sampleRate*dur,buf=AC.createBuffer(1,len,AC.sampleRate),d=buf.getChannelData(0);
+function tone(f,dur=.12,type='sine',vol=.25,slideTo=null,delay=0){
+ if(!AC||!soundOn)return;toneAt(f,AC.currentTime+delay,dur,type,vol,slideTo,sfxGain);
+}
+function noiseAt(t,dur=.18,vol=.3,freq=1200,bus=null,type='bandpass'){
+ if(!AC)return;
+ const len=Math.max(1,AC.sampleRate*dur|0),buf=AC.createBuffer(1,len,AC.sampleRate),d=buf.getChannelData(0);
  for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*(1-i/len);
  const src=AC.createBufferSource();src.buffer=buf;
- const fl=AC.createBiquadFilter();fl.type='bandpass';fl.frequency.value=freq;fl.Q.value=.8;
+ const fl=AC.createBiquadFilter();fl.type=type;fl.frequency.value=freq;fl.Q.value=.8;
  const g=AC.createGain();g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);
- src.connect(fl);fl.connect(g);g.connect(master);src.start(t);
+ src.connect(fl);fl.connect(g);g.connect(bus||sfxGain||master);src.start(t);
+}
+function noise(dur=.18,vol=.3,freq=1200,delay=0){
+ if(!AC||!soundOn)return;noiseAt(AC.currentTime+delay,dur,vol,freq,sfxGain);
 }
 const SFX={
- launch(){tone(320,.22,'sawtooth',.16,880);noise(.12,.08,2400)},
- paddle(){tone(210,.09,'square',.20,150);noise(.05,.10,900)},
- wall(){tone(160,.08,'triangle',.14,110)},
- brick(c=0){const base=520+Math.min(c,12)*45;tone(base,.13,'triangle',.30,base*1.6);tone(base*2,.09,'sine',.16,null,.02);noise(.16,.22,2600)},
- crack(){tone(300,.08,'square',.16,180);noise(.10,.18,1600)},
- core(){tone(90,.45,'sawtooth',.35,45);noise(.4,.4,500);tone(660,.3,'triangle',.2,990,.05)},
- shieldHit(){tone(440,.2,'sine',.25,880);tone(880,.25,'sine',.2,1320,.08)},
- power(){[523,659,784,1046].forEach((f,i)=>tone(f,.16,'triangle',.24,null,i*.07))},
- lose(){tone(392,.25,'sawtooth',.22,196);tone(196,.4,'sawtooth',.22,98,.18);noise(.3,.15,400,.05)},
- gameover(){[392,330,262,196].forEach((f,i)=>tone(f,.35,'triangle',.26,null,i*.22))},
- win(){[523,659,784,1046,784,1046,1318].forEach((f,i)=>tone(f,.28,'triangle',.28,null,i*.13));noise(.6,.12,3200,.2)},
- unlock(){[784,988,1175].forEach((f,i)=>tone(f,.2,'sine',.24,null,i*.09))},
+ launch(){tone(320,.22,'sawtooth',.20,880);noise(.12,.10,2400)},
+ paddle(){tone(210,.09,'square',.24,150);noise(.05,.12,900)},
+ wall(){tone(160,.08,'triangle',.16,110)},
+ brick(c=0){const base=520+Math.min(c,12)*45;tone(base,.13,'triangle',.34,base*1.6);tone(base*2,.09,'sine',.18,null,.02);noise(.16,.24,2600)},
+ crack(){tone(300,.08,'square',.18,180);noise(.10,.20,1600)},
+ core(){tone(90,.45,'sawtooth',.38,45);noise(.4,.42,500);tone(660,.3,'triangle',.22,990,.05)},
+ shieldHit(){tone(440,.2,'sine',.28,880);tone(880,.25,'sine',.22,1320,.08)},
+ power(){[523,659,784,1046].forEach((f,i)=>tone(f,.16,'triangle',.27,null,i*.07))},
+ lose(){tone(392,.25,'sawtooth',.24,196);tone(196,.4,'sawtooth',.24,98,.18);noise(.3,.16,400,.05)},
+ gameover(){[392,330,262,196].forEach((f,i)=>tone(f,.35,'triangle',.28,null,i*.22))},
+ win(){[523,659,784,1046,784,1046,1318].forEach((f,i)=>tone(f,.28,'triangle',.30,null,i*.13));noise(.6,.13,3200,.2)},
+ unlock(){[784,988,1175].forEach((f,i)=>tone(f,.2,'sine',.27,null,i*.09))},
 };
+function scheduleStep(step,t){
+ // Nhạc nền AI sống động 132 BPM: trống kick/snare/hat + bass + hợp âm + giai điệu
+ const bar=(step>>4)%4, s16=step%16;
+ const roots=[110,87.31,130.81,98];              // Am F C G
+ const chords=[[440,523.25,659.25],[349.23,440,523.25],[523.25,659.25,783.99],[392,493.88,587.33]];
+ const melody=[880,0,1046.5,0,1318.5,0,1046.5,880, 698.46,0,880,0,1046.5,0,880,698.46,
+               1046.5,0,1318.5,0,1568,0,1318.5,1046.5, 987.77,0,1174.7,0,1468.5,1174.7,987.77,783.99];
+ if(s16%4===0)toneAt(150,t,.16,'sine',.55,48,musicGain);                 // kick
+ if(s16===4||s16===12)noiseAt(t,.13,.24,1800,musicGain);                 // snare
+ if(s16%2===0)noiseAt(t,.035,s16%4===2?.10:.055,7500,musicGain,'highpass'); // hat
+ if(s16%2===0)toneAt(roots[bar]*(s16===14?1.5:1),t,.20,'sawtooth',.16,null,musicGain); // bass
+ if(s16===0)chords[bar].forEach(f=>toneAt(f,t,1.55,'triangle',.045,null,musicGain));   // pad
+ const m=melody[(bar*16+s16)%melody.length];
+ if(m)toneAt(m,t,.17,'square',.075,null,musicGain);                       // giai điệu
+ if(s16%4===2)toneAt(chords[bar][(step>>2)%3]*2,t,.12,'sine',.06,null,musicGain); // arp
+}
 function startMusic(){
  if(musicTimer||!AC)return;
- const bass=[110,110,131,98,110,110,147,131],arp=[440,523,659,784,659,523,587,659,440,523,659,880,784,659,587,523];
+ nextNoteTime=AC.currentTime+.06;stepI=0;
+ const spb=60/132/4; // 16th note ở 132 BPM
  musicTimer=setInterval(()=>{
-   if(!soundOn||paused||state==='lost')return;
-   const i=noteI++;
-   if(i%2===0)tone(bass[(i/2)%bass.length|0],.34,'triangle',.10);
-   tone(arp[i%arp.length],.20,'sine',.055);
-   if(i%4===2)noise(.04,.025,6000);
- },235);
+   if(!AC||!soundOn)return;
+   while(nextNoteTime<AC.currentTime+.14){
+     if(!paused)scheduleStep(stepI,nextNoteTime);
+     nextNoteTime+=spb;stepI++;
+   }
+ },27);
 }
-addEventListener('pointerdown',audioInit);addEventListener('keydown',audioInit);
+addEventListener('pointerdown',e=>{if(!soundOn&&e.target.id!=='btnSound')audioInit()},{passive:true});
+addEventListener('keydown',()=>{if(!soundOn)audioInit()});
 function popup(x,y,text,color='#fde68a',size=22){if(popups.length>13)popups.shift();popups.push({x,y,text,color,size,life:46})}
 function ring(x,y,color,max=90){if(rings.length>16)rings.shift();rings.push({x,y,color,r:8,max,life:24})}
 function firework(x,y,color){burst(x,y,color,55);ring(x,y,color,120);noise(.35,.16,1800);tone(180,.3,'triangle',.12,60)}
@@ -339,15 +384,19 @@ cv.addEventListener('pointermove',pointAngle);
 cv.addEventListener('pointerdown',e=>{pointAngle(e);launch()});
 addEventListener('keydown',e=>{keys[e.key]=true;if(e.key===' '){e.preventDefault();launch()}});
 addEventListener('keyup',e=>keys[e.key]=false);
-$('btnSound').onclick=e=>{soundOn=!soundOn;audioInit();if(master)master.gain.value=soundOn?0.9:0;
- e.target.textContent=soundOn?'🔊 Âm thanh: BẬT':'🔇 Âm thanh: TẮT';if(soundOn)SFX.power()};
-$('btnStart').onclick=()=>{audioInit();launch()};
+async function toggleSound(){
+ if(soundOn&&AC&&AC.state==='running'){soundOn=false;if(master)master.gain.setTargetAtTime(0,AC.currentTime,.02);updateAudioUI();return}
+ const ok=await audioInit();if(ok)SFX.power();
+}
+$('btnSound').onclick=toggleSound;
+$('btnMusicBig').onclick=async e=>{e.stopPropagation();const ok=await audioInit();if(ok){SFX.power();$('msg').innerHTML='🎵 <b>Nhạc nền đang phát!</b> Bấm Bắt đầu phá gạch thôi Thầy!'}};
+$('btnStart').onclick=async()=>{await audioInit();launch()};
 $('btnPause').onclick=e=>{paused=!paused;e.target.textContent=paused?'▶ Tiếp tục':'⏸ Tạm dừng'};
-$('btnAI').onclick=e=>{ai=!ai;e.target.textContent='🤖 AI tự chơi: '+(ai?'BẬT':'TẮT');e.target.classList.toggle('on',ai);
+$('btnAI').onclick=async e=>{await audioInit();ai=!ai;e.target.textContent='🤖 AI tự chơi: '+(ai?'BẬT':'TẮT');e.target.classList.toggle('on',ai);
  $('msg').textContent=ai?'🤖 AI tự đỡ bóng phá gạch — Thầy ngồi xem thôi!':'Đã tắt AI, Thầy tự điều khiển vợt nhé!';if(ai)launch()};
 // Nút chọn màn
 LEVELS.forEach((L,i)=>{const b=document.createElement('button');b.textContent=i+1;b.title=L.name;
- b.onclick=()=>{score=0;lives=3;buildLevel(i)};$('levels').appendChild(b)});
+ b.onclick=async()=>{await audioInit();score=0;lives=3;buildLevel(i)};$('levels').appendChild(b)});
 // ===== Bàn Tay Ảo (MediaPipe Hands) =====
 let handOn=false;
 $('btnHand').onclick=async()=>{
@@ -387,5 +436,5 @@ if(new URLSearchParams(location.search).has('bot')){
      document.title='BOT:'+JSON.stringify(window.__botResult);console.log('BOT_RESULT',window.__botResult)}
  },30);
 }
-window.__game={get level(){return level+1},get bricks(){return bricks.length},get state(){return state},get score(){return score},buildLevel,launch,setAI:v=>ai=v};
+window.__game={get audioState(){return AC?AC.state:'none'},get soundOn(){return soundOn},audioInit,get level(){return level+1},get bricks(){return bricks.length},get state(){return state},get score(){return score},buildLevel,launch,setAI:v=>ai=v};
 </script></body></html>
