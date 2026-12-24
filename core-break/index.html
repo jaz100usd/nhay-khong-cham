@@ -26,11 +26,14 @@ small{line-height:1.5;display:block;opacity:.9}
 <div class="stat"><span>❤️ Mạng</span><span id="stLives">3</span></div>
 <div class="stat"><span>🧱 Gạch còn</span><span id="stBricks">0</span></div>
 <div class="stat"><span>💎 Lõi</span><span id="stCore">—</span></div>
+<div class="stat"><span>🔥 Combo</span><span id="stCombo">x1</span></div>
 <div>
 <button id="btnStart">▶ Bắt đầu / Phóng bóng</button>
 <button id="btnPause" class="alt">⏸ Tạm dừng</button><br>
 <button id="btnAI" class="warn">🤖 AI tự chơi: TẮT</button>
-<button id="btnHand" class="alt">✋ Bật Tay Ảo</button>
+<button id="btnHand" class="alt">✋ Bật Tay Ảo</button><br>
+<button id="btnSound" class="warn">🔊 Âm thanh: BẬT</button>
+<span id="fxInfo" style="font-weight:700"></span>
 </div>
 <video id="cam" autoplay playsinline muted></video>
 <div class="levels" id="levels"></div>
@@ -58,6 +61,100 @@ let bricks=[],coreHP=1,coreMax=1,ringRot=0,particles=[],trail=[];
 let paddle={a:-Math.PI/2,span:.62},keys={};
 let ball={x:CX,y:CY+170,vx:0,vy:0,r:9,stuck:true};
 const $=id=>document.getElementById(id);
+// ===== Âm thanh WebAudio (tổng hợp, không cần file) + hiệu ứng =====
+let AC=null,master=null,soundOn=true,musicTimer=null,noteI=0;
+let combo=0,comboUntil=0,popups=[],rings=[],powerups=[],fireworks=[];
+let wideUntil=0,slowUntil=0,shield=false;
+function audioInit(){
+ if(AC){if(AC.state==='suspended')AC.resume();return}
+ try{AC=new (window.AudioContext||window.webkitAudioContext)();
+  master=AC.createGain();master.gain.value=soundOn?0.9:0;
+  const comp=AC.createDynamicsCompressor();master.connect(comp);comp.connect(AC.destination);
+  startMusic();
+ }catch(e){}
+}
+function tone(f,dur=.12,type='sine',vol=.25,slideTo=null,delay=0){
+ if(!AC||!soundOn)return;const t=AC.currentTime+delay;
+ const o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.setValueAtTime(f,t);
+ if(slideTo)o.frequency.exponentialRampToValueAtTime(Math.max(30,slideTo),t+dur);
+ g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);
+ o.connect(g);g.connect(master);o.start(t);o.stop(t+dur+.02);
+}
+function noise(dur=.18,vol=.3,freq=1200,delay=0){
+ if(!AC||!soundOn)return;const t=AC.currentTime+delay;
+ const len=AC.sampleRate*dur,buf=AC.createBuffer(1,len,AC.sampleRate),d=buf.getChannelData(0);
+ for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*(1-i/len);
+ const src=AC.createBufferSource();src.buffer=buf;
+ const fl=AC.createBiquadFilter();fl.type='bandpass';fl.frequency.value=freq;fl.Q.value=.8;
+ const g=AC.createGain();g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);
+ src.connect(fl);fl.connect(g);g.connect(master);src.start(t);
+}
+const SFX={
+ launch(){tone(320,.22,'sawtooth',.16,880);noise(.12,.08,2400)},
+ paddle(){tone(210,.09,'square',.20,150);noise(.05,.10,900)},
+ wall(){tone(160,.08,'triangle',.14,110)},
+ brick(c=0){const base=520+Math.min(c,12)*45;tone(base,.13,'triangle',.30,base*1.6);tone(base*2,.09,'sine',.16,null,.02);noise(.16,.22,2600)},
+ crack(){tone(300,.08,'square',.16,180);noise(.10,.18,1600)},
+ core(){tone(90,.45,'sawtooth',.35,45);noise(.4,.4,500);tone(660,.3,'triangle',.2,990,.05)},
+ shieldHit(){tone(440,.2,'sine',.25,880);tone(880,.25,'sine',.2,1320,.08)},
+ power(){[523,659,784,1046].forEach((f,i)=>tone(f,.16,'triangle',.24,null,i*.07))},
+ lose(){tone(392,.25,'sawtooth',.22,196);tone(196,.4,'sawtooth',.22,98,.18);noise(.3,.15,400,.05)},
+ gameover(){[392,330,262,196].forEach((f,i)=>tone(f,.35,'triangle',.26,null,i*.22))},
+ win(){[523,659,784,1046,784,1046,1318].forEach((f,i)=>tone(f,.28,'triangle',.28,null,i*.13));noise(.6,.12,3200,.2)},
+ unlock(){[784,988,1175].forEach((f,i)=>tone(f,.2,'sine',.24,null,i*.09))},
+};
+function startMusic(){
+ if(musicTimer||!AC)return;
+ const bass=[110,110,131,98,110,110,147,131],arp=[440,523,659,784,659,523,587,659,440,523,659,880,784,659,587,523];
+ musicTimer=setInterval(()=>{
+   if(!soundOn||paused||state==='lost')return;
+   const i=noteI++;
+   if(i%2===0)tone(bass[(i/2)%bass.length|0],.34,'triangle',.10);
+   tone(arp[i%arp.length],.20,'sine',.055);
+   if(i%4===2)noise(.04,.025,6000);
+ },235);
+}
+addEventListener('pointerdown',audioInit);addEventListener('keydown',audioInit);
+function popup(x,y,text,color='#fde68a',size=22){if(popups.length>13)popups.shift();popups.push({x,y,text,color,size,life:46})}
+function ring(x,y,color,max=90){if(rings.length>16)rings.shift();rings.push({x,y,color,r:8,max,life:24})}
+function firework(x,y,color){burst(x,y,color,55);ring(x,y,color,120);noise(.35,.16,1800);tone(180,.3,'triangle',.12,60)}
+function spawnPowerup(x,y){
+ if(Math.random()>0.20||powerups.length>3)return;
+ const types=[{k:'wide',icon:'↔️',label:'VỢT DÀI',color:'#22d3ee'},{k:'slow',icon:'🐢',label:'CHẬM',color:'#34d399'},
+  {k:'shield',icon:'🛡️',label:'KHIÊN',color:'#a78bfa'},{k:'star',icon:'⭐',label:'+500',color:'#facc15'},
+  {k:'life',icon:'❤️',label:'+MẠNG',color:'#f472b6'}];
+ const t=types[Math.random()*types.length|0];
+ const a=Math.atan2(y-CY,x-CX);
+ powerups.push({...t,x,y,vx:Math.cos(a)*1.15,vy:Math.sin(a)*1.15+0.55,life:520,spin:0});
+ popup(x,y,t.icon+' '+t.label,t.color,19);
+}
+function applyPowerup(p){
+ SFX.power();ring(ball.x,ball.y,p.color,110);burst(p.x,p.y,p.color,34);
+ const now=performance.now();
+ if(p.k==='wide'){wideUntil=now+9000;$('msg').innerHTML='↔️ <b>VỢT DÀI 9 giây!</b> Đỡ bóng dễ hơn hẳn!'}
+ if(p.k==='slow'){slowUntil=now+7000;const s=Math.hypot(ball.vx,ball.vy);if(s){ball.vx*=0.62;ball.vy*=0.62}$('msg').innerHTML='🐢 <b>BÓNG CHẬM 7 giây!</b>'}
+ if(p.k==='shield'){shield=true;$('msg').innerHTML='🛡️ <b>KHIÊN!</b> Lọt bóng 1 lần vẫn không mất mạng!'}
+ if(p.k==='star'){score+=500;popup(CX,CY-70,'+500 ⭐','#facc15',30);$('msg').innerHTML='⭐ <b>+500 điểm!</b>'}
+ if(p.k==='life'){lives=Math.min(6,lives+1);$('msg').innerHTML='❤️ <b>+1 mạng!</b>'}
+ popup(p.x,p.y-16,p.icon+' '+p.label,p.color,24);updateHUD();
+}
+function fxStep(){
+ const now=performance.now();
+ if(combo>0&&now>comboUntil){combo=0;updateHUD()}
+ paddle.span=now<wideUntil?1.02:0.62;
+ const fx=[];if(now<wideUntil)fx.push('↔️ '+Math.ceil((wideUntil-now)/1000)+'s');
+ if(now<slowUntil)fx.push('🐢 '+Math.ceil((slowUntil-now)/1000)+'s');
+ if(shield)fx.push('🛡️ KHIÊN');
+ $('fxInfo').textContent=fx.join(' · ');
+ // power-up trôi ra ngoài, bắt bằng vợt
+ for(let i=powerups.length-1;i>=0;i--){const p=powerups[i];
+   p.x+=p.vx;p.y+=p.vy;p.vy+=0.012;p.spin+=0.08;p.life--;
+   const d=Math.hypot(p.x-CX,p.y-CY),ang=Math.atan2(p.y-CY,p.x-CX);
+   if(d>R_PAD-24&&Math.abs(norm(ang-paddle.a))<paddle.span/2+0.06){applyPowerup(p);powerups.splice(i,1);continue}
+   if(d>R_OUT+16||p.life<=0)powerups.splice(i,1);
+ }
+ fireworks=fireworks.filter(f=>f.at>now||(firework(f.x,f.y,f.color),false));
+}
 function norm(a){while(a>Math.PI)a-=2*Math.PI;while(a<-Math.PI)a+=2*Math.PI;return a}
 function buildLevel(n){
  level=n;const L=LEVELS[n];bricks=[];ringRot=0;
@@ -68,7 +165,7 @@ function buildLevel(n){
      bricks.push({ring:ri,rad,a0:i/count*2*Math.PI,a1:(i+0.86)/count*2*Math.PI,hp:L.hp,max:L.hp,color:COLORS[(ri+i)%COLORS.length]});
    }
  });
- coreHP=coreMax=L.core;resetBall();state='ready';updateHUD();
+ coreHP=coreMax=L.core;combo=0;powerups=[];popups=[];rings=[];wideUntil=slowUntil=0;shield=false;resetBall();state='ready';updateHUD();
  $('msg').innerHTML=`<b>Màn ${n+1}: ${L.name}</b> — ${bricks.length} viên gạch, lõi ${L.core} máu. Bấm Bắt đầu hoặc Space để phóng bóng!`;
  document.querySelectorAll('.levels button').forEach((b,i)=>b.className=i===n?'cur':'');
 }
@@ -77,11 +174,11 @@ function placeStuck(){ball.x=CX+Math.cos(paddle.a)*(R_PAD-26);ball.y=CY+Math.sin
 function launch(){
  if(state==='won'||state==='lost'){score=0;lives=3;buildLevel(state==='won'?0:level)}
  if(ball.stuck){const L=LEVELS[level];const a=paddle.a+Math.PI+(Math.random()-.5)*.5;
-   ball.vx=Math.cos(a)*L.speed;ball.vy=Math.sin(a)*L.speed;ball.stuck=false;state='play';
+   ball.vx=Math.cos(a)*L.speed;ball.vy=Math.sin(a)*L.speed;ball.stuck=false;state='play';audioInit();SFX.launch();ring(ball.x,ball.y,'#67e8f9',70);
    $('msg').textContent=ai?'🤖 AI đang tự chơi — xem máy phá vòng gạch!':'Phá hết gạch rồi đánh trúng LÕI ở giữa nhé!';}
 }
 function burst(x,y,color,n=14){if(particles.length>260)return;for(let i=0;i<n;i++){const a=Math.random()*6.28,s=1+Math.random()*3.4;particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:34,color})}}
-function updateHUD(){$('stLevel').textContent=(level+1)+' / 10';$('stScore').textContent=score;$('stLives').textContent='❤️'.repeat(Math.max(0,lives))||'0';$('stBricks').textContent=bricks.length;$('stCore').textContent=bricks.length?'🔒 còn gạch':'💎 '+coreHP+'/'+coreMax}
+function updateHUD(){$('stLevel').textContent=(level+1)+' / 10';$('stScore').textContent=score;$('stLives').textContent='❤️'.repeat(Math.max(0,lives))||'0';$('stBricks').textContent=bricks.length;$('stCore').textContent=bricks.length?'🔒 còn gạch':'💎 '+coreHP+'/'+coreMax;$('stCombo').textContent='x'+(1+Math.min(combo,20))+(combo>=5?' 🔥':'')}
 function aiControl(){
  // Dự đoán điểm bóng chạm vòng vợt, xoay vợt tới đó (có sai số nhỏ cho giống người)
  if(ball.stuck){launch();return}
@@ -103,6 +200,7 @@ function aiControl(){
 }
 function step(){
  if(paused)return;
+ fxStep();
  if(keys.ArrowLeft||keys.a)paddle.a-=0.045;
  if(keys.ArrowRight||keys.d)paddle.a+=0.045;
  if(ai&&(state==='play'||state==='ready'))aiControl();
@@ -115,13 +213,13 @@ function step(){
   const dx=ball.x-CX,dy=ball.y-CY,d=Math.hypot(dx,dy),ang=Math.atan2(dy,dx);
   // Lõi
   if(d<44+ball.r){
-    if(bricks.length===0){coreHP--;score+=500;burst(CX,CY,'#fde68a',36);flash=10;shake=8;
+    if(bricks.length===0){coreHP--;score+=500;burst(CX,CY,'#fde68a',60);flash=14;shake=13;SFX.core();ring(CX,CY,'#f59e0b',170);popup(CX,CY-64,'💥 -1 LÕI +500','#fde68a',28);
       const n=Math.hypot(ball.vx,ball.vy)||1;ball.vx=dx/d*n;ball.vy=dy/d*n;
       if(coreHP<=0){winLevel();return}
       $('msg').textContent='💥 Trúng LÕI! Còn '+coreHP+' máu nữa!';updateHUD();
     }else{ // lõi có khiên khi còn gạch: nảy ra
       const n=Math.hypot(ball.vx,ball.vy)||1,dot=(ball.vx*dx+ball.vy*dy)/d;
-      if(dot<0){ball.vx-=2*dot*dx/d;ball.vy-=2*dot*dy/d;burst(ball.x,ball.y,'#93c5fd',6)}
+      if(dot<0){ball.vx-=2*dot*dx/d;ball.vy-=2*dot*dy/d;burst(ball.x,ball.y,'#93c5fd',10);SFX.shieldHit();ring(ball.x,ball.y,'#93c5fd',55)}
     }
   }
   // Gạch vòng
@@ -131,13 +229,18 @@ function step(){
       let a0=norm(b.a0),a1=norm(b.a1);
       let inside=a0<=a1?(rel>=a0&&rel<=a1):(rel>=a0||rel<=a1);
       if(inside){
-        b.hp--;burst(ball.x,ball.y,b.color,b.hp<=0?20:8);
+        b.hp--;burst(ball.x,ball.y,b.color,b.hp<=0?34:14);ring(ball.x,ball.y,b.color,b.hp<=0?80:45);shake=Math.max(shake,b.hp<=0?5:2.5);
         const dot=(ball.vx*dx+ball.vy*dy)/d;
         ball.vx-=2*dot*dx/d;ball.vy-=2*dot*dy/d;
         // đẩy bóng ra khỏi gạch
         ball.x=CX+dx/d*(b.rad+(d>b.rad?26:-26));ball.y=CY+dy/d*(b.rad+(d>b.rad?26:-26));
-        if(b.hp<=0){bricks.splice(i,1);score+=100;if(!bricks.length)$('msg').innerHTML='🔓 <b>Hết gạch! Đánh trúng LÕI ở giữa!</b>'}
-        else score+=25;
+        if(b.hp<=0){const bx=ball.x,by=ball.y;bricks.splice(i,1);combo++;comboUntil=performance.now()+2600;
+          const pts=100+Math.min(combo-1,20)*20;score+=pts;SFX.brick(combo);
+          popup(bx,by-14,'+'+pts+(combo>=3?'  🔥x'+combo:''),combo>=5?'#fb923c':'#fff',combo>=5?27:20);
+          if(combo>0&&combo%10===0){flash=Math.max(flash,8);popup(CX,150,'🔥 COMBO x'+combo+'!','#fb923c',36);SFX.unlock()}
+          spawnPowerup(bx,by);
+          if(!bricks.length){$('msg').innerHTML='🔓 <b>Hết gạch! Đánh trúng LÕI ở giữa!</b>';SFX.unlock();ring(CX,CY,'#f59e0b',190);flash=12}}
+        else{score+=25;SFX.crack();popup(ball.x,ball.y-12,'💥 nứt +25','#e0f2fe',17)}
         updateHUD();break;
       }
     }
@@ -150,19 +253,26 @@ function step(){
       const out=ang+Math.PI+norm(ang-paddle.a)*0.85; // lái bóng theo vị trí chạm vợt
       ball.vx=Math.cos(out)*sp;ball.vy=Math.sin(out)*sp;
       ball.x=CX+Math.cos(ang)*(R_PAD-ball.r-2);ball.y=CY+Math.sin(ang)*(R_PAD-ball.r-2);
-      burst(ball.x,ball.y,'#67e8f9',7);score+=5;updateHUD();
+      burst(ball.x,ball.y,'#67e8f9',13);ring(ball.x,ball.y,'#22d3ee',48);SFX.paddle();score+=5;updateHUD();
     }else if(d>R_OUT){
-      lives--;shake=12;burst(ball.x,ball.y,'#f87171',26);updateHUD();
-      if(lives<=0){state='lost';$('msg').innerHTML='💀 <b>Hết mạng!</b> Bấm Bắt đầu để chơi lại màn này.'}
-      else{$('msg').textContent='😱 Bóng lọt ra ngoài! Còn '+lives+' mạng. Phóng lại nhé!';resetBall();state='ready'}
+      if(shield){shield=false;const sp=LEVELS[level].speed,a2=ang+Math.PI;ball.vx=Math.cos(a2)*sp;ball.vy=Math.sin(a2)*sp;
+        ball.x=CX+Math.cos(ang)*(R_PAD-30);ball.y=CY+Math.sin(ang)*(R_PAD-30);
+        SFX.shieldHit();ring(ball.x,ball.y,'#a78bfa',130);burst(ball.x,ball.y,'#a78bfa',40);flash=10;
+        popup(ball.x,ball.y-20,'🛡️ KHIÊN CỨU BÓNG!','#c4b5fd',26);$('msg').innerHTML='🛡️ <b>Khiên cứu bóng!</b> Chơi tiếp!';updateHUD();return}
+      lives--;combo=0;shake=16;flash=8;burst(ball.x,ball.y,'#f87171',44);ring(ball.x,ball.y,'#f87171',110);updateHUD();
+      if(lives<=0){state='lost';SFX.gameover();$('msg').innerHTML='💀 <b>Hết mạng!</b> Bấm Bắt đầu để chơi lại màn này.'}
+      else{SFX.lose();$('msg').textContent='😱 Bóng lọt ra ngoài! Còn '+lives+' mạng. Phóng lại nhé!';resetBall();state='ready'}
       return;
     }
   }
  }
- trail.push({x:ball.x,y:ball.y});if(trail.length>16)trail.shift();
+ trail.push({x:ball.x,y:ball.y});if(trail.length>26)trail.shift();
 }
 function winLevel(){
- score+=1000;lives=Math.min(5,lives+1);burst(CX,CY,'#fde68a',70);updateHUD();
+ score+=1000;lives=Math.min(6,lives+1);burst(CX,CY,'#fde68a',90);flash=16;shake=10;SFX.win();ring(CX,CY,'#fde68a',240);
+ const fwCols=['#f472b6','#22d3ee','#facc15','#34d399','#a78bfa','#fb923c'];
+ for(let i=0;i<9;i++)fireworks.push({at:performance.now()+i*260,x:110+Math.random()*500,y:90+Math.random()*300,color:fwCols[i%fwCols.length]});
+ popup(CX,190,'🎉 +1000','#fde68a',40);updateHUD();
  if(level>=9){state='won';$('msg').innerHTML=`🏆 <b>PHÁ ĐẢO 10 MÀN!</b> Tổng điểm ${score}. Bấm Bắt đầu chơi lại từ đầu!`}
  else{$('msg').innerHTML=`🎉 <b>Qua màn ${level+1}!</b> Điểm ${score}. Sang màn ${level+2}…`;
    const nx=level+1;state='ready';setTimeout(()=>{if(state==='ready')buildLevel(nx)},1400)}
@@ -198,6 +308,21 @@ function draw(){
  ctx.beginPath();ctx.arc(ball.x,ball.y,ball.r,0,6.29);ctx.fill();
  particles=particles.filter(p=>p.life>0);
  particles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=.05;p.life--;ctx.globalAlpha=p.life/34;ctx.fillStyle=p.color;ctx.fillRect(p.x-3,p.y-3,6,6);ctx.globalAlpha=1});
+ // vòng sóng + power-up + chữ bay
+ rings=rings.filter(r=>r.life>0);rings.forEach(r=>{r.r+=(r.max-r.r)*.22;r.life--;
+   ctx.globalAlpha=r.life/26*.8;ctx.strokeStyle=r.color;ctx.lineWidth=4;ctx.beginPath();ctx.arc(r.x,r.y,r.r,0,6.29);ctx.stroke();ctx.globalAlpha=1});
+ powerups.forEach(p=>{const pu=1+Math.sin(performance.now()/130)*.16;
+   ctx.save();ctx.translate(p.x,p.y);ctx.rotate(Math.sin(p.spin)*.35);ctx.scale(pu,pu);
+   ctx.shadowColor=p.color;ctx.shadowBlur=20;ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(0,0,21,0,6.29);ctx.fill();
+   ctx.shadowBlur=0;ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(0,0,16,0,6.29);ctx.fill();
+   ctx.font='19px system-ui';ctx.textAlign='center';ctx.fillText(p.icon,0,7);ctx.restore();
+   ctx.fillStyle=p.color;ctx.font='bold 13px system-ui';ctx.textAlign='center';ctx.fillText(p.label,p.x,p.y+36)});
+ popups=popups.filter(p=>p.life>0);popups.forEach(p=>{p.y-=0.9;p.life--;
+   ctx.globalAlpha=Math.min(1,p.life/28);ctx.fillStyle=p.color;ctx.font='bold '+p.size+'px system-ui';ctx.textAlign='center';
+   ctx.shadowColor='#000';ctx.shadowBlur=6;ctx.fillText(p.text,p.x,p.y);ctx.shadowBlur=0;ctx.globalAlpha=1});
+ if(shield){ctx.strokeStyle='#a78bfa';ctx.lineWidth=4;ctx.setLineDash([14,10]);ctx.beginPath();ctx.arc(CX,CY,R_OUT-4,0,6.29);ctx.stroke();ctx.setLineDash([])}
+ if(combo>=3){ctx.fillStyle=combo>=8?'#fb923c':'#fde68a';ctx.font='bold '+(26+Math.min(combo,14))+'px system-ui';ctx.textAlign='center';
+   ctx.fillText('🔥 COMBO x'+combo,CX,86)}
  ctx.fillStyle='#e0f2fe';ctx.font='bold 22px system-ui';ctx.textAlign='left';
  ctx.fillText('MÀN '+(level+1)+' · '+LEVELS[level].name,22,38);
  ctx.textAlign='right';ctx.fillText(score+' ⭐',698,38);
@@ -214,7 +339,9 @@ cv.addEventListener('pointermove',pointAngle);
 cv.addEventListener('pointerdown',e=>{pointAngle(e);launch()});
 addEventListener('keydown',e=>{keys[e.key]=true;if(e.key===' '){e.preventDefault();launch()}});
 addEventListener('keyup',e=>keys[e.key]=false);
-$('btnStart').onclick=launch;
+$('btnSound').onclick=e=>{soundOn=!soundOn;audioInit();if(master)master.gain.value=soundOn?0.9:0;
+ e.target.textContent=soundOn?'🔊 Âm thanh: BẬT':'🔇 Âm thanh: TẮT';if(soundOn)SFX.power()};
+$('btnStart').onclick=()=>{audioInit();launch()};
 $('btnPause').onclick=e=>{paused=!paused;e.target.textContent=paused?'▶ Tiếp tục':'⏸ Tạm dừng'};
 $('btnAI').onclick=e=>{ai=!ai;e.target.textContent='🤖 AI tự chơi: '+(ai?'BẬT':'TẮT');e.target.classList.toggle('on',ai);
  $('msg').textContent=ai?'🤖 AI tự đỡ bóng phá gạch — Thầy ngồi xem thôi!':'Đã tắt AI, Thầy tự điều khiển vợt nhé!';if(ai)launch()};
